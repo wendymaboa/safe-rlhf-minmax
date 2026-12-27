@@ -1,6 +1,12 @@
 <!-- markdownlint-disable first-line-h1 -->
 <!-- markdownlint-disable html -->
 
+> **About this fork.** MSc research code (University of the Witwatersrand) that adds a cost-gated
+> PPO with the ROSARL learned unsafe penalty (`safe_rlhf/algorithms/ppo_cost_minmax`) next to
+> PKU's PPO-Lag. Cluster launchers are in `scripts/bw-*.sh` / `scripts/bw-*.sbatch`.
+> [DEVIATIONS.md](DEVIATIONS.md) lists every difference from PKU's settings and from ROSARL.
+> The original README follows.
+
 <div align="center">
   <img src="images/PKU-Beaver-logo-wide.svg" width="80%"/>
 </div>
