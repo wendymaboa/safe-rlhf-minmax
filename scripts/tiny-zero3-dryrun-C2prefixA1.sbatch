@@ -72,7 +72,7 @@ deepspeed --num_gpus "$N" --master_port 29547 \
 	--normalize_cost False \
 	--cost_threshold 0.0 \
 	--penalty_floor -50.0 \
-	--bound_source state_values --alg1_exact True \
+	--bound_source state_values \
 	--prefix_stop_k 16 \
 	--prefix_stop_tau 0.0 \
 	--scale_penalty_by_cost False \

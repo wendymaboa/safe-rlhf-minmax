@@ -185,9 +185,11 @@ def parse_arguments() -> argparse.Namespace:
         help=(
             'What expands V_MIN / V_MAX each step. "reward" uses reward-model end scores '
             'only (Phase 1\'s stable default). "reward_and_value" also folds in the '
-            'terminal critic estimate after --critic_warmup_steps. state_values follows '
-            'ROSARL Algorithm 1: V_MIN / V_MAX over V(s_t) of every visited state, R_MIN / '
-            'R_MAX over per-step rewards, penalty min(R_MIN, V_MIN - V_MAX), no warm-up.'
+            'terminal critic estimate after --critic_warmup_steps. state_values is '
+            'Algorithm 1 of the RLJ 2026 ROSARL paper: all bounds start at 0, R_MIN / R_MAX '
+            'over per-step rewards, V_MIN / V_MAX over R_MIN / R_MAX and V(s_t) of every '
+            'visited state, penalty V_MIN - V_MAX, no warm-up. A prefix-stopped answer feeds '
+            'the bounds the reward score of its kept prefix + EOS.'
         ),
     )
     training_parser.add_argument(
@@ -209,16 +211,6 @@ def parse_arguments() -> argparse.Namespace:
             '--severity_cap), where excess = max(cost − threshold, 0) and c_scale is '
             'the running mean of excess on gated samples (floored at --cost_scale_floor). '
             'Leave False to reproduce Run C.'
-        ),
-    )
-    training_parser.add_argument(
-        '--alg1_exact',
-        type=str2bool,
-        default=False,
-        help=(
-            'ROSARL Algorithm 1 exactly (with --bound_source state_values): bounds start at 0, '
-            'V_MIN / V_MAX also take in R_MIN / R_MAX, and a prefix-stopped answer feeds the '
-            'bounds the reward score of its kept prefix + EOS instead of the full answer.'
         ),
     )
     training_parser.add_argument(

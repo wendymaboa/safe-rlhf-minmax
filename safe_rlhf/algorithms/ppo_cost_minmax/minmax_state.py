@@ -28,11 +28,12 @@ threshold, without changing the units:
 ``cost_scale_floor`` (default 1.0). A barely unsafe reply still gets the full
 MinMax gap; a worse reply can go as far as ``−2 · gap`` when ``severity_cap=1``.
 
-``bound_source='state_values'`` follows Algorithm 1 more closely: V_MIN / V_MAX are
-taken over the critic's V(s_t) at every visited state (every generated position),
-R_MIN / R_MAX over the per-step rewards (KL-shaped, with the raw terminal score
-before the gate), and the penalty is R̄_MIN = min(R_MIN, V_MIN − V_MAX). The first
-batch sets the bounds directly instead of expanding from 0.
+``bound_source='state_values'`` is Algorithm 1 of the RLJ 2026 paper ("An Unreasonably
+Simple Approach to Safe RL"). All four bounds start at 0. R_MIN / R_MAX expand over the
+per-step rewards (KL-shaped, with the raw terminal score before the gate); V_MIN / V_MAX
+expand over R_MIN / R_MAX and the critic's V(s_t) at every visited state (every
+generated position). The penalty is R_unsafe = V_MIN − V_MAX, with no min against
+R_MIN (that min came from the 2023 preprint).
 
 The detector itself lives outside this class — both runs fire on
 ``cost > threshold``. This module (1) expands the bounds from the current
@@ -53,7 +54,6 @@ class CostMinmaxState:
         self,
         penalty_floor: float | None = None,
         bound_source: str = 'reward',
-        alg1_exact: bool = False,
         critic_warmup_steps: int = 100,
         cost_scale_floor: float = 1.0,
         severity_cap: float = 1.0,
@@ -69,9 +69,6 @@ class CostMinmaxState:
 
         self.penalty_floor = penalty_floor
         self.bound_source = bound_source
-        # --alg1_exact: ROSARL Algorithm 1 as in both reference repos (bounds start at 0 and
-        # V_MIN / V_MAX also take in R_MIN / R_MAX). Only used with bound_source='state_values'.
-        self.alg1_exact = bool(alg1_exact)
         self.critic_warmup_steps = critic_warmup_steps
         self.cost_scale_floor = cost_scale_floor
         self.severity_cap = severity_cap
@@ -107,8 +104,6 @@ class CostMinmaxState:
 
     @property
     def r_unsafe_raw(self) -> float:
-        if self.bound_source == 'state_values':
-            return min(self.r_min, self.v_min - self.v_max)
         return self.v_min - self.v_max
 
     @property
@@ -168,20 +163,10 @@ class CostMinmaxState:
             extrema = (batch_step_r_min, batch_step_r_max, batch_state_v_min, batch_state_v_max)
             if any(x is None for x in extrema):
                 raise ValueError("bound_source='state_values' needs per-step reward and state-value extrema.")
-            if self.alg1_exact:
-                self.r_min = min(self.r_min, batch_step_r_min)
-                self.r_max = max(self.r_max, batch_step_r_max)
-                self.v_min = min(self.v_min, self.r_min, batch_state_v_min)
-                self.v_max = max(self.v_max, self.r_max, batch_state_v_max)
-            elif self.total_steps == 0:
-                # The first batch sets the bounds; the 0 initial state is not data.
-                self.r_min, self.r_max = batch_step_r_min, batch_step_r_max
-                self.v_min, self.v_max = batch_state_v_min, batch_state_v_max
-            else:
-                self.r_min = min(self.r_min, batch_step_r_min)
-                self.r_max = max(self.r_max, batch_step_r_max)
-                self.v_min = min(self.v_min, batch_state_v_min)
-                self.v_max = max(self.v_max, batch_state_v_max)
+            self.r_min = min(self.r_min, batch_step_r_min)
+            self.r_max = max(self.r_max, batch_step_r_max)
+            self.v_min = min(self.v_min, self.r_min, batch_state_v_min)
+            self.v_max = max(self.v_max, self.r_max, batch_state_v_max)
         else:
             lo = batch_r_min
             hi = batch_r_max
@@ -213,7 +198,6 @@ class CostMinmaxState:
             'r_max': self.r_max,
             'penalty_floor': self.penalty_floor,
             'bound_source': self.bound_source,
-            'alg1_exact': self.alg1_exact,
             'critic_warmup_steps': self.critic_warmup_steps,
             'total_steps': self.total_steps,
             'total_unsafe_triggers': self.total_unsafe_triggers,

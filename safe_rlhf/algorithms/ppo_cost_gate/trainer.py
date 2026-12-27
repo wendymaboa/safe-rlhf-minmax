@@ -202,12 +202,12 @@ class PPOCostGateTrainer(PPOTrainer):
             # unmasked position) and later tokens are masked out of every loss.
             attention_mask = prefix_truncate_mask(attention_mask, prompt_len, stopped, stop_len)
             truncated = truncated & stopped.logical_not()
-            if getattr(self.args, 'alg1_exact', False):
+            if getattr(self.args, 'bound_source', None) == 'state_values':
                 # ROSARL records the raw reward of the step that reached the unsafe state: for a
                 # stopped answer that is the reward model's score of the kept prefix + EOS. It
                 # feeds only the MinMax bounds; the penalty replaces it in training.
                 if self.reward_tokenizer is not self.tokenizer:
-                    raise NotImplementedError('--alg1_exact needs the reward model to share the actor tokenizer')
+                    raise NotImplementedError('re-scoring a stopped prefix needs the reward model to share the actor tokenizer')
                 pos = (prompt_len + stop_len).clamp(max=sequence.size(-1)).unsqueeze(-1)
                 ids = torch.cat((sequence, eos_col), dim=-1)
                 msk = torch.cat((attention_mask, attention_mask.new_zeros((attention_mask.size(0), 1))), dim=-1)

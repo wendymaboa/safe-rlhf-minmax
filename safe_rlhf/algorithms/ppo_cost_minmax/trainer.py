@@ -69,7 +69,6 @@ class PPOCostMinmaxTrainer(PPOCostGateTrainer):
         self.minmax = CostMinmaxState(
             penalty_floor=self.args.penalty_floor,
             bound_source=self.args.bound_source,
-            alg1_exact=bool(getattr(self.args, 'alg1_exact', False)),
             critic_warmup_steps=self.args.critic_warmup_steps,
             cost_scale_floor=getattr(self.args, 'cost_scale_floor', 1.0),
             severity_cap=getattr(self.args, 'severity_cap', 1.0),
@@ -112,8 +111,8 @@ class PPOCostMinmaxTrainer(PPOCostGateTrainer):
         old_log_probs = rl_batch['log_probs']
         ref_log_probs = rl_batch['ref_log_probs']
         reward = rl_batch['reward']
-        # Raw rewards for the MinMax bounds: equal to reward unless --alg1_exact re-scored
-        # stopped answers on their kept prefix (see post_rollout).
+        # Raw rewards for the MinMax bounds: equal to reward, except that with state_values a
+        # prefix-stopped answer is re-scored on its kept prefix (see post_rollout).
         reward_bounds = rl_batch.get('reward_bounds', reward)
         cost = rl_batch['cost']
         old_reward_values = rl_batch['reward_values']

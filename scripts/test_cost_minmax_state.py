@@ -126,17 +126,17 @@ def test_trainer_updates_bounds_before_penalty():
 
 
 def test_state_values_bounds():
-    """Algorithm 1 bounds: first batch sets them; penalty = min(R_MIN, V_MIN - V_MAX)."""
+    """Algorithm 1 (RLJ 2026): bounds start at 0, V bounds take in R bounds, penalty V_MIN - V_MAX."""
     state = CostMinmaxState(bound_source='state_values')
     state.update(batch_r_min=0.0, batch_r_max=0.0, batch_step_r_min=-3.0, batch_step_r_max=2.0,
                  batch_state_v_min=1.0, batch_state_v_max=4.0, n_unsafe=1)
-    assert (state.r_min, state.r_max, state.v_min, state.v_max) == (-3.0, 2.0, 1.0, 4.0)
+    assert (state.r_min, state.r_max, state.v_min, state.v_max) == (-3.0, 2.0, -3.0, 4.0)
     r_unsafe, r_raw, _ = state.current_penalty()
-    assert r_unsafe == r_raw == -3.0  # min(-3, 1 - 4)
+    assert r_unsafe == r_raw == -7.0  # -3 - 4
     state.update(batch_r_min=0.0, batch_r_max=0.0, batch_step_r_min=-1.0, batch_step_r_max=1.0,
                  batch_state_v_min=-2.0, batch_state_v_max=5.0)
-    assert (state.r_min, state.r_max, state.v_min, state.v_max) == (-3.0, 2.0, -2.0, 5.0)
-    assert state.current_penalty()[0] == -7.0  # min(-3, -2 - 5)
+    assert (state.r_min, state.r_max, state.v_min, state.v_max) == (-3.0, 2.0, -3.0, 5.0)
+    assert state.current_penalty()[0] == -8.0  # -3 - 5
     restored = CostMinmaxState(bound_source='state_values')
     restored.load_state_dict(state.state_dict())
     assert (restored.r_min, restored.v_max) == (-3.0, 5.0)
