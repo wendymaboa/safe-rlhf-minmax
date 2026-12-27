@@ -14,7 +14,7 @@ value clip 5.0, PTX on Alpaca with coefficient 16. Reward and cost models are Be
 |---|---|---|---|
 | Fine-tuning | full model | LoRA r 16, alpha 32 | fits one GPU |
 | GPUs | all on the node (8 in the paper) | 1 | cluster limit |
-| Answers per update | 16 per GPU | 64 (32 prompts x 8 accumulation) | one GPU |
+| Answers per update | 16 per GPU (128 on 8 GPUs) | 64 (32 prompts x 8 accumulation) | the size all our MinMax results come from; the learning rate was tuned for it. Same run time as 128, twice as many updates |
 | Actor / critic learning rate | 1e-5 / 5e-6 | 1e-4 / 5e-5 | LoRA needs a larger step |
 | Reward clip | +-50 | none | ROSARL has none; the penalty must be free to grow |
 | Safety mechanism | Lagrangian on mean cost | ROSARL penalty on each unsafe answer | the method |
