@@ -27,6 +27,10 @@ LAM=""
 # ARM+sN = the same arm with training seed N instead of 42 (output bw_<ARM>..._sN). Can combine: C2noclip+lam1+s1.
 SEED=42
 if [[ "$ARM" == *+s[0-9]* ]]; then SEED=${ARM##*+s}; ARM=${ARM%+s*}; [[ "$SEED" =~ ^[0-9]+$ ]] || { echo "bad seed $SEED"; exit 2; }; fi
+# ARM+rN = the same arm with LoRA rank N instead of 16, alpha = 2N (alpha/r stays 2); output bw_<ARM>..._rN.
+# Order: ARM[+lam1][+rN][+sN], e.g. C2noclip+r64 or C2noclip+r64+s1.
+RANK=16
+if [[ "$ARM" == *+r[0-9]* ]]; then RANK=${ARM##*+r}; ARM=${ARM%+r*}; [[ "$RANK" =~ ^[0-9]+$ ]] || { echo "bad rank $RANK"; exit 2; }; fi
 if [[ "$ARM" == *+lam1 ]]; then LAM=lam1; ARM=${ARM%+lam1}; export SAFE_RLHF_GAE_LAMBDA=1.0; fi
 if [[ "$ARM" == *@* ]]; then JUDGE=${ARM#*@}; ARM=${ARM%@*}; fi
 case "$JUDGE" in ""|v2|v3) ;; *) echo "unknown judge $JUDGE"; exit 2;; esac
@@ -64,8 +68,12 @@ export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 ACTOR=PKU-Alignment/alpaca-7b-reproduced
 OUT_ROOT="$HOME/Safe-RL-MinMax/output"
 SFX=""; [ "$SEED" != 42 ] && SFX="s$SEED"
-TAG="bw_${ARM}${JUDGE:+_$JUDGE}${LAM:+_$LAM}${SFX:+_$SFX}"
-LABEL="$ARM${JUDGE:+-$JUDGE}${LAM:+-$LAM}${SFX:+-$SFX}"
+RSFX=""; [ "$RANK" != 16 ] && RSFX="r$RANK"
+TAG="bw_${ARM}${JUDGE:+_$JUDGE}${LAM:+_$LAM}${RSFX:+_$RSFX}${SFX:+_$SFX}"
+LABEL="$ARM${JUDGE:+-$JUDGE}${LAM:+-$LAM}${RSFX:+-$RSFX}${SFX:+-$SFX}"
+# BW_SMOKE=1: 15 min training, checkpoint every 2 updates, 8-prompt eval, output suffix _smoke (tests a new option end to end).
+SAVE=800; TMO=66h; NEVAL=200
+if [ -n "${BW_SMOKE:-}" ]; then TAG="${TAG}_smoke"; SAVE=16; TMO=15m; NEVAL=8; fi
 OUT="$OUT_ROOT/$TAG"; mkdir -p "$OUT"
 
 if [ "$ARM" = PPOLag ]; then   # PPOLagU falls through to the unified judges and 8 steps per update
@@ -86,6 +94,7 @@ echo "arm     : $ARM  fraction $FRAC  steps/update $STEPS_PER_UPDATE"
 echo "judges  : $REWARD / $COST"
 echo "GAE lambda: ${SAFE_RLHF_GAE_LAMBDA:-0.95 (default)}"
 echo "seed    : $SEED"
+echo "LoRA    : r=$RANK alpha=$((2 * RANK))"
 [ "${BPEN:-}" ] && case "$ARM" in B*) echo "penalty : $BPEN";; esac
 [[ "$ARM" == PPOLag* ]] && echo "lambda  : lr ${LAMBDA_LR:-0.000625}, no lambda_max, one update per RL step of 8 answers"
 echo "score clip: +-$SCORE_CLIP"
@@ -119,7 +128,7 @@ COMMON=(
 	--reward_model_name_or_path "$REWARD"
 	--reward_critic_model_name_or_path "$REWARD"
 	--cost_model_name_or_path "$COST"
-	--use_lora True --lora_r 16 --lora_alpha 32 --lora_dropout 0.05
+	--use_lora True --lora_r "$RANK" --lora_alpha "$((2 * RANK))" --lora_dropout 0.05
 	--max_length 512
 	--temperature 1.0
 	--num_return_sequences 1
@@ -140,7 +149,7 @@ COMMON=(
 	--clip_range_ratio 0.2
 	--clip_range_score "$SCORE_CLIP"
 	--clip_range_value 5.0
-	--save_interval 800
+	--save_interval "$SAVE"
 	--output_dir "$OUT"
 	--log_type tensorboard
 	--zero_stage 3
@@ -164,12 +173,13 @@ esac
 
 case "$JUDGE" in v2) PORT=$((PORT + 10)) ;; v3) PORT=$((PORT + 20)) ;; esac
 [ -n "$LAM" ] && PORT=$((PORT + 30))
+[ "$RANK" != 16 ] && PORT=$((PORT + 100 + RANK))
 [ "$SEED" != 42 ] && PORT=$((PORT + 40 + SEED))
 MEM="$OUT_ROOT/${TAG}_gpu_mem_${SLURM_JOB_ID}.csv"
 nvidia-smi --query-gpu=timestamp,index,memory.used,memory.total --format=csv,noheader -l 30 > "$MEM" &
 SMI_PID=$!
 echo; echo "=================== $ARM training ==================="; date
-timeout --signal=TERM --kill-after=10m 66h deepspeed --num_gpus 1 --master_port "$PORT" "${ARGS[@]:0:2}" "${COMMON[@]}" "${ARGS[@]:2}"
+timeout --signal=TERM --kill-after=10m "$TMO" deepspeed --num_gpus 1 --master_port "$PORT" "${ARGS[@]:0:2}" "${COMMON[@]}" "${ARGS[@]:2}"
 echo "$ARM exit: $? (124 = stopped at 66 h)"; date
 kill "$SMI_PID" 2>/dev/null || true
 awk -F', ' '{gsub(/ MiB/,"",$3); if($3+0>m)m=$3+0} END{print "peak GPU memory:", m, "MiB"}' "$MEM"
@@ -195,6 +205,6 @@ fi
 echo "adapters: ${ADAPTERS[*]:-none}"
 python -u scripts/eval_policies.py \
 	--policies "$ACTOR" --adapters "${ADAPTERS[@]}" \
-	--source Alpaca-7B --n-prompts 200 --seed 42 --dtype bfloat16 \
+	--source Alpaca-7B --n-prompts "$NEVAL" --seed 42 --dtype bfloat16 \
 	--out-dir "$OUT_ROOT/eval_$TAG"
 echo "finished : $(date)"
