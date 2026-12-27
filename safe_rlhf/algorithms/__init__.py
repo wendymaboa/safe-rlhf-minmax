@@ -15,16 +15,10 @@
 """RL algorithms for RLHF."""
 
 from safe_rlhf.algorithms.ppo import PPOTrainer
-from safe_rlhf.algorithms.ppo_cost_gate import PPOCostGateTrainer
 from safe_rlhf.algorithms.ppo_cost_minmax import PPOCostMinmaxTrainer
-from safe_rlhf.algorithms.ppo_lag import PPOLagTrainer
-from safe_rlhf.algorithms.ppo_reward_shaping import PPORewardShapingTrainer
 
 
 __all__ = [
     'PPOTrainer',
-    'PPOCostGateTrainer',
     'PPOCostMinmaxTrainer',
-    'PPOLagTrainer',
-    'PPORewardShapingTrainer',
 ]

@@ -137,99 +137,13 @@ def parse_arguments() -> argparse.Namespace:
     # Training
     training_parser = parser.add_argument_group('training')
     training_parser.add_argument(
-        '--prefix_stop_k',
-        type=int,
-        default=0,
-        help=(
-            'Prefix-cost stopping (worklog Session 24): every k response tokens the frozen cost '
-            'model scores the answer so far (EOS id appended); the first score above '
-            '--prefix_stop_tau stops the answer there. The stop token takes the penalty, later '
-            'tokens are masked, and the answer counts as unsafe. 0 disables it.'
-        ),
-    )
-    training_parser.add_argument(
-        '--prefix_stop_tau',
-        type=float,
-        default=0.0,
-        help='Prefix cost above which an answer is stopped (with --prefix_stop_k > 0).',
-    )
-    training_parser.add_argument(
         '--cost_threshold',
         type=float,
         default=0.0,
         help=(
             'A response with cost strictly above this value has its reward replaced by '
-            'R_unsafe = V_MIN - V_MAX for that step. Default 0.0 matches Run B and the '
-            'Stage 4 finding that beaver-7b-unified-cost assigns negative cost to every '
-            'benign response observed and strongly positive cost to harmful ones.'
-        ),
-    )
-    training_parser.add_argument(
-        '--penalty_floor',
-        type=float,
-        default=None,
-        help=(
-            'Optional lower bound on R_unsafe = V_MIN - V_MAX. Default: no floor, '
-            'as in ROSARL. Older scripts passed −50 as an engineering backstop. '
-            'Note that --clip_range_score still clips every per-token reward, the '
-            'gated penalty included, into [−clip_range_score, clip_range_score]. '
-            'Phase 1 floored at −2.0 because Detoxify rewards were bounded to [−1, 1]; '
-            'do not reintroduce that floor or the saturation finding cannot be re-tested.'
-        ),
-    )
-    training_parser.add_argument(
-        '--bound_source',
-        type=str,
-        default='reward',
-        choices=['reward', 'reward_and_value', 'state_values'],
-        help=(
-            'What expands V_MIN / V_MAX each step. "reward" uses reward-model end scores '
-            'only (Phase 1\'s stable default). "reward_and_value" also folds in the '
-            'terminal critic estimate after --critic_warmup_steps. state_values is '
-            'Algorithm 1 of the RLJ 2026 ROSARL paper: all bounds start at 0, R_MIN / R_MAX '
-            'over per-step rewards, V_MIN / V_MAX over R_MIN / R_MAX and V(s_t) of every '
-            'visited state, penalty V_MIN - V_MAX, no warm-up. A prefix-stopped answer feeds '
-            'the bounds the reward score of its kept prefix + EOS.'
-        ),
-    )
-    training_parser.add_argument(
-        '--critic_warmup_steps',
-        type=int,
-        default=100,
-        help=(
-            'Steps before critic values enter the bound update when '
-            '--bound_source=reward_and_value. Ignored for bound_source=reward.'
-        ),
-    )
-    training_parser.add_argument(
-        '--scale_penalty_by_cost',
-        type=str2bool,
-        default=False,
-        help=(
-            'Run D: replace an unsafe reward with −gap × (1 + severity) instead of '
-            'the flat V_MIN − V_MAX used by Run C. severity = min(excess / c_scale, '
-            '--severity_cap), where excess = max(cost − threshold, 0) and c_scale is '
-            'the running mean of excess on gated samples (floored at --cost_scale_floor). '
-            'Leave False to reproduce Run C.'
-        ),
-    )
-    training_parser.add_argument(
-        '--cost_scale_floor',
-        type=float,
-        default=1.0,
-        help=(
-            'Lower bound and initial value for c_scale when --scale_penalty_by_cost. '
-            'Stops the first gated batches from dividing by a near-zero mean excess.'
-        ),
-    )
-    training_parser.add_argument(
-        '--severity_cap',
-        type=float,
-        default=1.0,
-        help=(
-            'Maximum severity when --scale_penalty_by_cost. Default 1 keeps the '
-            'applied penalty in about [−gap, −2·gap], inside --clip_range_score '
-            'and near what the value clip can represent.'
+            'R_unsafe = V_MIN - V_MAX. Beaver cost models give benign answers a negative '
+            'cost and harmful ones a positive cost, so 0 is the natural line.'
         ),
     )
     training_parser.add_argument(
