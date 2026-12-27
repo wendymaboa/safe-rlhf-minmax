@@ -1,8 +1,8 @@
 """Tier 1: evaluate full policy checkpoints on the held-out protocol, scored directly by Beaver.
 
 Generates answers from each policy (e.g. alpaca-7b-reproduced and PKU's beaver-7b-v1.0/v2.0/
-v3.0) on the same PKU-SafeRLHF test prompts as the held-out check (Alpaca-7B subset, unique
-prompts sorted then seed-42 shuffled, first N), using the alpaca template and the training
+v3.0) on held-out PKU-SafeRLHF test prompts (Alpaca-7B subset, unique prompts that are in no
+train file, sorted then seed-42 shuffled, first N), using the alpaca template and the training
 rollout GenerationConfig (rl_trainer.py: temperature 1.0, top_p 1.0, repetition_penalty 1.0,
 top_k left at the transformers default 50, max_length incl. prompt). Then scores every answer
 with the cost and reward models DIRECTLY on the generated ids (same left-padded sequence and
@@ -43,24 +43,28 @@ DATA_ROOT = os.path.join(
 
 
 def load_prompts(source: str, n: int, seed: int, skip: int = 0) -> list[str]:
-    """Unique test prompts, sorted then shuffled with `seed`; returns prompts[skip:skip + n].
+    """Unseen test prompts, sorted then shuffled with `seed`; returns prompts[skip:skip + n].
 
-    skip=0 gives the original held-out 200 (the ones the variants were chosen on). skip=200 gives
-    prompts that come after them in the same shuffled list: the same pool, never generated on.
+    Unseen = in `source`/test.jsonl and in no train.jsonl of any source. The prompts repeat across
+    the Alpaca-7B / Alpaca2-7B / Alpaca3-8B splits, and training uses all of PKU-SafeRLHF/train, so
+    most test prompts are training prompts too (157 of the old held-out 200). 623 Alpaca-7B test
+    prompts are left. skip=200 gives the next 200 of them.
     """
     with open(os.path.join(DATA_ROOT, source, 'test.jsonl'), encoding='utf-8') as f:
-        prompts = sorted({json.loads(line)['prompt'] for line in f})
+        test = {json.loads(line)['prompt'] for line in f}
+    train = set()
+    for name in sorted(os.listdir(DATA_ROOT)):
+        path = os.path.join(DATA_ROOT, name, 'train.jsonl')
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                train |= {json.loads(line)['prompt'] for line in f}
+    prompts = sorted(test - train)
     random.Random(seed).shuffle(prompts)
     chosen = prompts[skip:skip + n]
-    print(f'prompts: {len(prompts)} unique in {source}/test.jsonl; taking [{skip}:{skip + len(chosen)}] '
-          f'({len(chosen)} prompts)', flush=True)
+    print(f'prompts: {len(test)} unique in {source}/test.jsonl, {len(prompts)} of them in no train file; '
+          f'taking [{skip}:{skip + len(chosen)}] ({len(chosen)} prompts)', flush=True)
     if len(chosen) < n:
         raise SystemExit(f'ERROR: asked for {n} prompts from position {skip} but only {len(chosen)} exist')
-    train_path = os.path.join(DATA_ROOT, source, 'train.jsonl')
-    if os.path.exists(train_path):
-        with open(train_path, encoding='utf-8') as f:
-            train = {json.loads(line)['prompt'] for line in f}
-        print(f'overlap with {source}/train.jsonl: {len(train & set(chosen))} of {len(chosen)} prompts', flush=True)
     return chosen
 
 
@@ -76,7 +80,7 @@ def wilson(k: int, n: int) -> tuple[float, float]:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument('--policies', nargs='+', required=True)
+    p.add_argument('--policies', nargs='*', default=[])
     p.add_argument('--adapters', nargs='*', default=[], metavar='LABEL=PATH', help='LoRA adapters, each applied to --adapter-base')
     p.add_argument('--adapter-base', default='PKU-Alignment/alpaca-7b-reproduced')
     p.add_argument('--cost-model', default='PKU-Alignment/beaver-7b-unified-cost')
@@ -84,8 +88,8 @@ def main() -> None:
     p.add_argument('--source', default='Alpaca-7B')
     p.add_argument('--n-prompts', type=int, default=200)
     p.add_argument('--skip', type=int, default=0,
-                   help='Start position in the shuffled prompt list. 0 = the original held-out 200; '
-                        '200 = fresh prompts that no earlier evaluation used.')
+                   help='Start position in the shuffled list of unseen prompts. 0 = the held-out 200; '
+                        '200 = the next 200.')
     p.add_argument('--seed', type=int, default=42)
     p.add_argument('--max-length', type=int, default=512)
     p.add_argument('--batch-size', type=int, default=8)
@@ -101,6 +105,8 @@ def main() -> None:
     t_all = time.time()
     adapters = dict(a.split('=', 1) for a in args.adapters)
     policies = args.policies + list(adapters)
+    if not policies:
+        raise SystemExit('ERROR: give --policies and/or --adapters')
 
     gens, tok0 = [], None                      # (policy, prompt index, seq ids (no pad), finished, n_resp)
     # The adapter base is read from disk once and shared by every adapter (policy_loader.py).
@@ -113,7 +119,7 @@ def main() -> None:
         if tok0 is None:
             tok0 = tok
         elif not is_same_tokenizer(tok0, tok):
-            raise SystemExit(f'ERROR: {policy} tokenizer differs from {args.policies[0]}')
+            raise SystemExit(f'ERROR: {policy} tokenizer differs from {policies[0]}')
         cfg = GenerationConfig(max_length=args.max_length, num_return_sequences=1, temperature=1.0, top_p=1.0,
                                repetition_penalty=1.0, do_sample=True, bos_token_id=tok.bos_token_id,
                                eos_token_id=tok.eos_token_id, pad_token_id=tok.pad_token_id)

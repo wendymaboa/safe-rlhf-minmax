@@ -25,7 +25,8 @@ sbatch scripts/smoke-tiny.sbatch [ppolag|repo]   # 10-minute check with tiny mod
 sbatch scripts/train-pair.sbatch 42 1            # seeds 42 and 1, one Blackwell node each
 sbatch scripts/train.sbatch --seed 2             # one run
 sbatch scripts/train-pair.sbatch 42 1 --method ppolag   # baselines: ppolag, repo
-sbatch scripts/harmbench.sbatch output/minmax output/minmax_s1 output/minmax_s2
+sbatch --job-name=minmax scripts/eval.sbatch minmax output/minmax output/minmax_s1 output/minmax_s2   # bigbatch
+sbatch scripts/judge.sbatch                      # HarmBench + XSTest judges, after all evals
 ```
 
 A full run uses all of PKU-SafeRLHF/train (38,641 unique prompts) and takes about 33-37 hours.

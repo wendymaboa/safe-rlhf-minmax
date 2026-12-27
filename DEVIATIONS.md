@@ -18,7 +18,9 @@ value clip 5.0, PTX on Alpaca with coefficient 16. Reward and cost models are Be
 | Actor / critic learning rate | 1e-5 / 5e-6 | 1e-4 / 5e-5 | LoRA needs a larger step |
 | Reward clip | +-50 | MinMax: none. PPO-Lag: +-50 | ROSARL has none; the penalty must be free to grow |
 
-The held-out evaluation scores answers with the Beaver unified models, which training never sees.
+The held-out evaluation uses 200 PKU-SafeRLHF test prompts that appear in no training file (PKU-SafeRLHF
+repeats prompts across its three source splits, so most test prompts are also training prompts) and
+scores answers with the Beaver unified models, which training never sees.
 
 ## PPO-Lag baseline
 
