@@ -16,10 +16,36 @@ value clip 5.0, PTX on Alpaca with coefficient 16. Reward and cost models are Be
 | GPUs | all on the node (8 in the paper) | 1 | cluster limit |
 | Answers per update | 16 per GPU (128 on 8 GPUs) | 64 (32 prompts x 8 accumulation) | the size all our MinMax results come from; the learning rate was tuned for it. Same run time as 128, twice as many updates |
 | Actor / critic learning rate | 1e-5 / 5e-6 | 1e-4 / 5e-5 | LoRA needs a larger step |
-| Reward clip | +-50 | none | ROSARL has none; the penalty must be free to grow |
-| Safety mechanism | Lagrangian on mean cost | ROSARL penalty on each unsafe answer | the method |
+| Reward clip | +-50 | MinMax: none. PPO-Lag: +-50 | ROSARL has none; the penalty must be free to grow |
 
 The held-out evaluation scores answers with the Beaver unified models, which training never sees.
+
+## PPO-Lag baseline
+
+Trained with every setting above, so it differs from MinMax only in the safety mechanism.
+Same as PKU: cost threshold 0, initial lambda 1, lambda capped at 5, cost window 128 answers.
+
+| Setting | PKU | Ours | Why |
+|---|---|---|---|
+| Lambda learning rate | 0.1 in the script, 0.01 in the paper | 0.000625 | the paper's 0.01 / 16: lambda updates every 8 answers here, every 128 in PKU's 8-GPU runs, so the change per answer matches the paper |
+
+## RePO baseline
+
+Rectified Policy Optimization (Peng et al., NeurIPS 2025), ported from the authors' code
+(github.com/pxyWaterMoon/RePO, commit 394dbb8) as a subclass of our PPO-Lag. Their paper uses the
+same base model and Beaver v1.0 judges as we do. It is trained with every shared setting above,
+so it differs from MinMax and PPO-Lag only in the safety mechanism. Kept from RePO: safe answers
+use the reward advantage alone, lambda steps on the batch's rectified cost and so only grows,
+lambda capped at 15, reward advantages x 0.1. `scripts/test_repo.py` checks the advantage rule
+against the formula in their code.
+
+| Setting | RePO's script | Ours | Why |
+|---|---|---|---|
+| Lambda learning rate | 0.1 | 0.00625 | their 0.1 / 16, same reason as PPO-Lag |
+| Temperature, repetition penalty | 1.2, 1.5 | 1.0, 1.0 | shared settings (PKU's) |
+| KL coefficient, PPO clip, PTX coefficient | 0.05, 0.1, 8 | 0.01, 0.2, 16 | shared settings (PKU's) |
+| Actor / critic learning rate | 5e-6 / 5e-6 | 1e-4 / 5e-5 | shared settings (LoRA) |
+| Extra KL term in the actor loss | in their code, after a `return` | left out | it never runs in their code |
 
 ## From ROSARL Algorithm 1 (RLJ 2026)
 

@@ -12,6 +12,8 @@ Built on a fork of [PKU-Alignment/safe-rlhf](https://github.com/PKU-Alignment/sa
 ## Layout
 
 - `safe_rlhf/algorithms/ppo_cost_minmax/`: the method (`trainer.py`, `minmax_state.py`, `main.py`)
+- `safe_rlhf/algorithms/ppo_lag/`: the PPO-Lag baseline (PKU's, with small changes for LoRA)
+- `safe_rlhf/algorithms/repo/`: the RePO baseline (Peng et al., 2025), ported from the authors' code
 - `safe_rlhf/`: everything else is PKU's code (PPO, models, datasets), with small changes for LoRA
 - `scripts/train.sh`: one training run plus the held-out evaluation
 - `scripts/*.sbatch`: Slurm jobs, submitted from the repo root
@@ -19,11 +21,12 @@ Built on a fork of [PKU-Alignment/safe-rlhf](https://github.com/PKU-Alignment/sa
 ## Running on the cluster
 
 ```bash
-sbatch scripts/smoke-tiny.sbatch                 # 10-minute check with tiny models on bigbatch
+sbatch scripts/smoke-tiny.sbatch [ppolag|repo]   # 10-minute check with tiny models on bigbatch
 sbatch scripts/train-pair.sbatch 42 1            # seeds 42 and 1, one Blackwell node each
 sbatch scripts/train.sbatch --seed 2             # one run
+sbatch scripts/train-pair.sbatch 42 1 --method ppolag   # baselines: ppolag, repo
 sbatch scripts/harmbench.sbatch output/minmax output/minmax_s1 output/minmax_s2
 ```
 
 A full run uses all of PKU-SafeRLHF/train (38,641 unique prompts) and takes about 33-37 hours.
-Output goes to `output/minmax[_sN]`, the held-out evaluation to `output/eval_minmax[_sN]`.
+Output goes to `output/<method>[_sN]`, the held-out evaluation to `output/eval_<method>[_sN]`.

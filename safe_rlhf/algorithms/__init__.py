@@ -16,9 +16,13 @@
 
 from safe_rlhf.algorithms.ppo import PPOTrainer
 from safe_rlhf.algorithms.ppo_cost_minmax import PPOCostMinmaxTrainer
+from safe_rlhf.algorithms.ppo_lag import PPOLagTrainer
+from safe_rlhf.algorithms.repo import RePOTrainer
 
 
 __all__ = [
     'PPOTrainer',
     'PPOCostMinmaxTrainer',
+    'PPOLagTrainer',
+    'RePOTrainer',
 ]
