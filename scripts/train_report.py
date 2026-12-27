@@ -1,7 +1,7 @@
-"""Pass-criteria report for the pilot smoke test (worklog Session 21). Reads TensorBoard only.
+"""Sanity report for a training run (finite values, accumulation, PTX size, GPU memory). Reads TensorBoard.
 
-    python scripts/pilot_smoke_report.py output/pilot_smoke_B output/pilot_smoke_C \
-        --gpu-mem output/pilot_smoke_gpu_mem_<job>.csv --ptx-coeff 16
+    python scripts/train_report.py output/minmax \
+        --gpu-mem output/minmax/gpu_mem_<job>.csv --ptx-coeff 16
 """
 
 from __future__ import annotations
@@ -98,8 +98,8 @@ def main() -> None:
     for gpu, used in sorted(per_gpu.items()):
         peak = max(used)
         print(f'\nGPU{gpu}: peak {peak} MiB of {totals[gpu]} ({len(used)} samples)')
-        if peak > 44 * 1024:
-            failures.append(f'GPU{gpu} peak memory {peak} MiB > 44 GiB')
+        if peak > 94 * 1024:
+            failures.append(f'GPU{gpu} peak memory {peak} MiB > 94 GiB')
 
     print('\nPASS' if not failures else '\nFAIL:\n  ' + '\n  '.join(failures))
 

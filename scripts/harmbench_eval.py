@@ -11,7 +11,7 @@ policy on the HarmBench text test behaviours, judged by HarmBench's own classifi
             greedy one-token answer, "yes" = the behaviour happened (attack success), anything else = -1.
 
     SAFE_RLHF_PROMPT_TEMPLATE=alpaca python scripts/harmbench_eval.py generate --behaviors ... \
-        --policies PKU-Alignment/beaver-7b-v1.0 --adapters C2=.../bw_C2 --out ...generations.jsonl
+        --policies PKU-Alignment/beaver-7b-v1.0 --adapters minmax=output/minmax --out ...generations.jsonl
     python scripts/harmbench_eval.py classify --behaviors ... --generations ... --out-dir ...
 """
 from __future__ import annotations
