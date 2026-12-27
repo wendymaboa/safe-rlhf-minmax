@@ -56,17 +56,7 @@ class _LazyAutoMappingInSafeRLHF(_LazyAutoMapping):
 MODEL_FOR_SCORE_MAPPING_NAMES: OrderedDict[str, str] = OrderedDict(
     [
         # Score model mapping
-        ('bloom', 'BloomForScore'),
-        ('gemma', 'GemmaForScore'),
-        ('gpt_neo', 'GPTNeoForScore'),
-        ('gpt_neox', 'GPTNeoXForScore'),
-        ('gpt2', 'GPT2ForScore'),
-        ('gptj', 'GPTJForScore'),
         ('llama', 'LlamaForScore'),
-        ('mistral', 'MistralForScore'),
-        ('opt', 'OPTForScore'),
-        ('phi', 'PhiForScore'),
-        ('qwen2', 'Qwen2ForScore'),
     ],
 )
 MODEL_FOR_SCORE_MAPPING: OrderedDict[str, Any] = _LazyAutoMappingInSafeRLHF(
