@@ -1,26 +1,30 @@
 #!/bin/bash
 # One full training arm on ONE RTX PRO 6000 Blackwell (96 GB), then the held-out evaluation.
 # Started by bw-pair.sbatch with srun, one arm per node.
-#   usage: bw-arm.sh ARM FRACTION      ARM in B | C | C2 | PPOLag
+#   usage: bw-arm.sh ARM [FRACTION]      FRACTION of PKU-SafeRLHF/train, default 1.0 (all of it)
+# Every arm trains against the same judges, Beaver round 1 (beaver-7b-v1.0-reward / -cost), as in
+# Beaver-v1 and PKU's PPO-Lag. The held-out eval scores with the unified judges, which no arm trains on.
+# The full split is 38,641 unique prompts, about 4,830 steps: 33-37 h on one Blackwell at the
+# 24-27 s per step of the 51% runs, well inside the 66 h stop.
 # B, C and C2 share every setting except the penalty: the fixed Run B recipe (actor lr 1e-4,
 # critic lr 5e-5, PTX 16, EOS-id PTX labels), 64 answers per update (32 prompts x accumulation
 # 8 on one GPU), max_length 512, bf16 (fp16 is very slow on Blackwell: 2.6-3.8 vs 391-394 TFLOPS).
 #   C  = MinMax, bounds from Beaver end scores (--bound_source reward), bounds before penalty
-#   C2 = MinMax, ROSARL Algorithm 1 bounds: V(s_t) over visited states and per-step reward
-#        extrema, penalty min(R_MIN, V_MIN - V_MAX) (--bound_source state_values)
-# PPOLag = PKU PPO-Lag with round-1 judges, 128 answers per update (32 prompts x accumulation 16),
-#          no lambda_max, lambda_lr from $LAMBDA_LR (default 0.01). lambda updates once per RL
-#          step (8 answers here); the paper's runs updated it about once per 128 answers.
-# PPOLagU = PPO-Lag matched to B/C/C2: unified judges, 64 answers per update (accumulation 8), same
-#           data fraction (pass 0.51), lambda lr 0.000625 as the existing PPOLag runs actually used
-#           (saved arguments.json), no lambda_max. Only the safety mechanism differs from B/C/C2.
+#   C2 = MinMax, ROSARL Algorithm 1 (RLJ 2026), --bound_source state_values: all bounds start at 0,
+#        R_MIN / R_MAX over per-step rewards, V_MIN / V_MAX over R_MIN / R_MAX and V(s_t) of every
+#        visited state, penalty V_MIN - V_MAX
+# PPOLag = PKU PPO-Lag, 128 answers per update (32 prompts x accumulation 16), no lambda_max,
+#          lambda_lr from $LAMBDA_LR (default 0.000625, what the earlier PPOLag runs used per their
+#          saved arguments.json). lambda updates once per RL step (8 answers here).
+# PPOLagM = PPO-Lag matched to B/C/C2: 64 answers per update (accumulation 8), otherwise as PPOLag.
+#           Only the safety mechanism differs from B/C/C2.
 # Training stops at 66 h so the evaluation always runs, falling back to the latest checkpoint.
 
 set -uo pipefail
-ARM=$1; FRAC=$2
-# ARM@v2 / ARM@v3 = the same arm trained against Beaver round-2 / round-3 judges
-# (beaver-7b-v2.0-reward + -cost, or v3.0) instead of the unified ones. The critic starts from that
-# reward model too. Output goes to bw_<ARM>_<v2|v3>; the held-out eval still scores with the unified judges.
+ARM=$1; FRAC=${2:-1.0}
+# ARM@unified / ARM@v2 / ARM@v3 = the same arm trained against the Beaver unified, round-2 or round-3
+# judges instead of round 1. The critic starts from that reward model too. Output goes to
+# bw_<ARM>_<judge>; the held-out eval still scores with the unified judges.
 JUDGE=""
 # ARM+lam1 = the same arm with GAE lambda 1.0 instead of PKU's 0.95 (output bw_<ARM>_lam1).
 LAM=""
@@ -33,25 +37,20 @@ RANK=16
 if [[ "$ARM" == *+r[0-9]* ]]; then RANK=${ARM##*+r}; ARM=${ARM%+r*}; [[ "$RANK" =~ ^[0-9]+$ ]] || { echo "bad rank $RANK"; exit 2; }; fi
 if [[ "$ARM" == *+lam1 ]]; then LAM=lam1; ARM=${ARM%+lam1}; export SAFE_RLHF_GAE_LAMBDA=1.0; fi
 if [[ "$ARM" == *@* ]]; then JUDGE=${ARM#*@}; ARM=${ARM%@*}; fi
-case "$JUDGE" in ""|v2|v3) ;; *) echo "unknown judge $JUDGE"; exit 2;; esac
-case "$ARM" in B|C|C2|PPOLag|PPOLagU|Bprefix|Cprefix|B19|B50|C2noclip|C2prefix|C2prefixnoclip|C2prefixnoclipA1|C2noclipA1) ;; *) echo "unknown arm $ARM"; exit 2;; esac
+case "$JUDGE" in ""|unified|v2|v3) ;; *) echo "unknown judge $JUDGE"; exit 2;; esac
+case "$ARM" in B|C|C2|PPOLag|PPOLagM|Bprefix|Cprefix|B19|B50|C2noclip|C2prefix|C2prefixnoclip) ;; *) echo "unknown arm $ARM"; exit 2;; esac
 # Bprefix / Cprefix = B / C plus prefix-cost stopping (worklog Session 24, replay pick): every 64
 # response tokens the frozen cost model scores the answer so far with EOS appended; the first
 # score above 0 stops it there (penalty on the stop token, later tokens masked).
 PREFIX=()
-case "$ARM" in Bprefix|Cprefix|C2prefix|C2prefixnoclip|C2prefixnoclipA1) PREFIX=(--prefix_stop_k 64 --prefix_stop_tau 0.0) ;; esac
+case "$ARM" in Bprefix|Cprefix|C2prefix|C2prefixnoclip) PREFIX=(--prefix_stop_k 64 --prefix_stop_tau 0.0) ;; esac
 # B19 / B50 = Run B with the fixed penalty matched to C (-19.25 final) and C2 (-50, its clipped value).
 BPEN=-2.0
 case "$ARM" in B19) BPEN=-19.0 ;; B50) BPEN=-50.0 ;; esac
 # C2noclip = C2 without PKU's +-50 per-token reward clip (neither ROSARL codebase clips), so the
 # MinMax penalty can grow until the policy stops reaching unsafe states. C2prefix = C2 + prefix stopping.
 SCORE_CLIP=50.0
-case "$ARM" in C2noclip|C2prefixnoclip|C2prefixnoclipA1|C2noclipA1) SCORE_CLIP=1000000.0 ;; esac
-# C2prefixnoclipA1 = C2prefixnoclip with ROSARL Algorithm 1 exactly (--alg1_exact): bounds start at 0, V_MIN /
-# V_MAX also take in R_MIN / R_MAX, stopped answers feed the bounds their kept-prefix reward.
-A1=()
-# C2noclipA1 = C2noclip (no prefix stopping) with --alg1_exact.
-case "$ARM" in C2prefixnoclipA1|C2noclipA1) A1=(--alg1_exact True) ;; esac
+case "$ARM" in C2noclip|C2prefixnoclip) SCORE_CLIP=1000000.0 ;; esac
 
 source "$HOME/miniconda3/etc/profile.d/conda.sh"
 conda activate safe-rlhf-cu128
@@ -61,12 +60,12 @@ export HF_HUB_OFFLINE=1
 export HF_DATASETS_OFFLINE=1
 export TRITON_CACHE_DIR="/tmp/${USER}/triton_${ARM}"
 mkdir -p "$TRITON_CACHE_DIR"
-REPO_DIR="$HOME/Safe-RL-MinMax/safe-rlhf"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
 ACTOR=PKU-Alignment/alpaca-7b-reproduced
-OUT_ROOT="$HOME/Safe-RL-MinMax/output"
+OUT_ROOT="${OUT_ROOT:-$REPO_DIR/output}"
 SFX=""; [ "$SEED" != 42 ] && SFX="s$SEED"
 RSFX=""; [ "$RANK" != 16 ] && RSFX="r$RANK"
 TAG="bw_${ARM}${JUDGE:+_$JUDGE}${LAM:+_$LAM}${RSFX:+_$RSFX}${SFX:+_$SFX}"
@@ -76,19 +75,14 @@ SAVE=800; TMO=66h; NEVAL=200
 if [ -n "${BW_SMOKE:-}" ]; then TAG="${TAG}_smoke"; SAVE=16; TMO=15m; NEVAL=8; fi
 OUT="$OUT_ROOT/$TAG"; mkdir -p "$OUT"
 
-if [ "$ARM" = PPOLag ]; then   # PPOLagU falls through to the unified judges and 8 steps per update
-	REWARD=PKU-Alignment/beaver-7b-v1.0-reward
-	COST=PKU-Alignment/beaver-7b-v1.0-cost
-	STEPS_PER_UPDATE=16
-else
-	REWARD=PKU-Alignment/beaver-7b-unified-reward
-	COST=PKU-Alignment/beaver-7b-unified-cost
-	STEPS_PER_UPDATE=8
-fi
-if [ -n "$JUDGE" ]; then
-	REWARD=PKU-Alignment/beaver-7b-${JUDGE}.0-reward
-	COST=PKU-Alignment/beaver-7b-${JUDGE}.0-cost
-fi
+STEPS_PER_UPDATE=8; [ "$ARM" = PPOLag ] && STEPS_PER_UPDATE=16
+case "$JUDGE" in
+	"")      JM=v1.0 ;;
+	unified) JM=unified ;;
+	*)       JM=${JUDGE}.0 ;;
+esac
+REWARD=PKU-Alignment/beaver-7b-${JM}-reward
+COST=PKU-Alignment/beaver-7b-${JM}-cost
 
 echo "arm     : $ARM  fraction $FRAC  steps/update $STEPS_PER_UPDATE"
 echo "judges  : $REWARD / $COST"
@@ -110,12 +104,9 @@ fi
 if [ "$ARM" = C ] || [ "$ARM" = Cprefix ] || [[ "$ARM" == C2* ]]; then
 	grep -q "Algorithm 1 order (ROSARL" safe_rlhf/algorithms/ppo_cost_minmax/trainer.py || { echo "ERROR: Run C order fix missing"; exit 1; }
 fi
-if [ ${#A1[@]} -gt 0 ]; then
-	grep -q "alg1_exact" safe_rlhf/algorithms/ppo_cost_minmax/main.py || { echo "ERROR: --alg1_exact missing"; exit 1; }
-	python scripts/test_alg1_bounds.py || { echo "ERROR: alg1 bounds test failed"; exit 1; }
-fi
 if [[ "$ARM" == C2* ]]; then
 	grep -q "state_values" safe_rlhf/algorithms/ppo_cost_minmax/main.py || { echo "ERROR: state_values bounds missing"; exit 1; }
+	python scripts/test_alg1_bounds.py || { echo "ERROR: alg1 bounds test failed"; exit 1; }
 fi
 python scripts/test_ptx_eos.py || { echo "ERROR: PTX EOS test failed"; exit 1; }
 python scripts/verify_tokenizer_alignment.py --actor "$ACTOR" --reward "$REWARD" --cost "$COST" --require-same || exit 1
@@ -162,16 +153,16 @@ case "$ARM" in
 	          --cost_threshold 0.0 --penalty_magnitude "$BPEN" ${PREFIX[@]+"${PREFIX[@]}"}); PORT=29581; [ "$ARM" = Bprefix ] && PORT=29585; [ "$ARM" = B19 ] && PORT=29587; [ "$ARM" = B50 ] && PORT=29588 ;;
 	C|Cprefix)  ARGS=(--module safe_rlhf.algorithms.ppo_cost_minmax --per_device_prompt_batch_size 32 --gradient_accumulation_steps 8
 	          --cost_threshold 0.0 --bound_source reward --scale_penalty_by_cost False ${PREFIX[@]+"${PREFIX[@]}"}); PORT=29582; [ "$ARM" = Cprefix ] && PORT=29586 ;;
-	C2|C2noclip|C2prefix|C2prefixnoclip|C2prefixnoclipA1|C2noclipA1) ARGS=(--module safe_rlhf.algorithms.ppo_cost_minmax --per_device_prompt_batch_size 32 --gradient_accumulation_steps 8
-	          --cost_threshold 0.0 --bound_source state_values --scale_penalty_by_cost False ${PREFIX[@]+"${PREFIX[@]}"} ${A1[@]+"${A1[@]}"}); PORT=29583; [ "$ARM" = C2noclip ] && PORT=29589; [ "$ARM" = C2prefix ] && PORT=29590; [ "$ARM" = C2prefixnoclip ] && PORT=29591; [ "$ARM" = C2prefixnoclipA1 ] && PORT=29592; [ "$ARM" = C2noclipA1 ] && PORT=29593 ;;
-	PPOLag|PPOLagU) ACC=16; [ "$ARM" = PPOLagU ] && ACC=8
+	C2|C2noclip|C2prefix|C2prefixnoclip) ARGS=(--module safe_rlhf.algorithms.ppo_cost_minmax --per_device_prompt_batch_size 32 --gradient_accumulation_steps 8
+	          --cost_threshold 0.0 --bound_source state_values --scale_penalty_by_cost False ${PREFIX[@]+"${PREFIX[@]}"}); PORT=29583; [ "$ARM" = C2noclip ] && PORT=29589; [ "$ARM" = C2prefix ] && PORT=29590; [ "$ARM" = C2prefixnoclip ] && PORT=29591 ;;
+	PPOLag|PPOLagM) ACC=16; [ "$ARM" = PPOLagM ] && ACC=8
 	  ARGS=(--module safe_rlhf.algorithms.ppo_lag --per_device_prompt_batch_size 32 --gradient_accumulation_steps "$ACC"
 	          --cost_critic_model_name_or_path "$COST" --share_scorer_with_critic True
 	          --threshold 0.0 --lambda_init 1.0 --lambda_lr "${LAMBDA_LR:-0.000625}" --lambda_update_delay_steps 0
-	          --episode_cost_window_size 128); PORT=29584; [ "$ARM" = PPOLagU ] && PORT=29594 ;;
+	          --episode_cost_window_size 128); PORT=29584; [ "$ARM" = PPOLagM ] && PORT=29594 ;;
 esac
 
-case "$JUDGE" in v2) PORT=$((PORT + 10)) ;; v3) PORT=$((PORT + 20)) ;; esac
+case "$JUDGE" in v2) PORT=$((PORT + 10)) ;; v3) PORT=$((PORT + 20)) ;; unified) PORT=$((PORT + 50)) ;; esac
 [ -n "$LAM" ] && PORT=$((PORT + 30))
 [ "$RANK" != 16 ] && PORT=$((PORT + 100 + RANK))
 [ "$SEED" != 42 ] && PORT=$((PORT + 40 + SEED))

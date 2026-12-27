@@ -419,3 +419,6 @@ Sessionx.vim
 tags
 # Persistent undo
 [._]*.un~
+
+# Slurm logs written in the repo root
+/*.out

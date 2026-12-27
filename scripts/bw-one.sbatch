@@ -11,8 +11,8 @@
 #
 # One training arm on whichever RTX PRO 6000 Blackwell node is free (110, 111 or 112; the
 # exclusion leaves only those in biggpu, so every arm runs on the same GPU type).
-#   usage: sbatch --job-name=bw-B bw-one.sbatch ARM FRACTION     (see scripts/bw-arm.sh)
+#   usage: sbatch --job-name=bw-B scripts/bw-one.sbatch ARM [FRACTION]    (see scripts/bw-arm.sh)
 
 set -uo pipefail
-cd "$HOME/Safe-RL-MinMax/safe-rlhf"
-bash scripts/bw-arm.sh "$1" "$2"
+cd "$SLURM_SUBMIT_DIR"   # submit from the repo root
+bash scripts/bw-arm.sh "$1" "${2:-1.0}"

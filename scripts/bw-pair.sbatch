@@ -17,7 +17,7 @@
 
 set -uo pipefail
 A1=$1; F1=$2; A2=$3; F2=$4
-cd "$HOME/Safe-RL-MinMax/safe-rlhf"
+cd "$SLURM_SUBMIT_DIR"   # submit from the repo root
 mapfile -t NODES < <(scontrol show hostnames "$SLURM_JOB_NODELIST")
 echo "job $SLURM_JOB_ID: $A1 ($F1) on ${NODES[0]}, $A2 ($F2) on ${NODES[1]}"; date
 srun --nodes=1 --ntasks=1 --cpus-per-task=12 -w "${NODES[0]}" --output="bw_${A1}_%j.out" bash scripts/bw-arm.sh "$A1" "$F1" &
