@@ -23,12 +23,12 @@ The held-out evaluation scores answers with the Beaver unified models, which tra
 
 ## From ROSARL Algorithm 1 (RLJ 2026)
 
-Same as ROSARL: bounds start at 0, they are updated from each batch before the penalty is read,
-V_MIN / V_MAX are over V(s_t) of every visited state, and an unsafe step gets V_MIN - V_MAX.
+Same as ROSARL: all four bounds start at 0 and are updated from each batch before the penalty is
+read; R_MIN / R_MAX are over the per-step rewards, V_MIN / V_MAX over R_MIN / R_MAX and V(s_t) of
+every visited state, and an unsafe step gets V_MIN - V_MAX.
 
 | Part | ROSARL | Ours | Why |
 |---|---|---|---|
-| V bounds | also take in R_MIN / R_MAX | critic values only | folding in the raw Beaver score roughly doubled V_MAX and gave a worse policy (C2noclipA1 runs, 3 seeds: 2.7% vs 0.8% unsafe) |
 | Unsafe signal | environment flag | Beaver cost > 0 on the whole answer | an answer has no built-in unsafe state |
 | Episode end | at the unsafe state | end of the answer | the cost model scores whole answers |
 | Reward per step | environment reward | KL penalty on each token, Beaver score on the last | PKU's recipe |

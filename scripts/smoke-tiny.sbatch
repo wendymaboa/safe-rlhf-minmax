@@ -67,8 +67,8 @@ with safe_open(os.path.join(out, 'adapter_model.safetensors'), 'pt') as f:
 print(f'max |lora_B| = {b_max:.2e}', 'OK: adapter trained' if b_max > 0 else 'FAIL: adapter untrained')
 state = json.load(open(os.path.join(out, 'minmax_state.json')))
 print('minmax_state.json:', state)
-ok = all(math.isfinite(v) for v in state.values()) and state['total_steps'] > 0 and state['v_min'] <= 0 <= state['v_max']
-print('OK: bounds finite and around 0' if ok else 'FAIL: bad minmax state')
+ok = all(math.isfinite(v) for v in state.values()) and state['total_steps'] > 0 and state['v_min'] <= min(0, state['r_min']) and state['v_max'] >= max(0, state['r_max'])
+print('OK: bounds finite, V bounds contain R bounds and 0' if ok else 'FAIL: bad minmax state')
 PY
 python -u scripts/train_report.py "$OUT" --gpu-mem "$MEM" --ptx-coeff 16 --micro-per-update 8
 echo "finished: $(date)"

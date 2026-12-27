@@ -12,15 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""Running value bounds for the ROSARL unsafe penalty (Algorithm 1, RLJ 2026).
+"""Running bounds for the ROSARL unsafe penalty (Algorithm 1, RLJ 2026).
 
-V_MIN / V_MAX start at 0 and expand over the critic's V(s_t) at every visited state.
+All four bounds start at 0. R_MIN / R_MAX expand over the per-step rewards (the KL penalty
+on each token, plus the reward model's score on the last one, before any penalty replaces
+it). V_MIN / V_MAX expand over R_MIN / R_MAX and the critic's V(s_t) at every visited state.
 An unsafe answer gets R_unsafe = V_MIN - V_MAX. The trainer updates the bounds from each
 batch before it reads the penalty, as Algorithm 1 does.
-
-Unlike Algorithm 1, the reward bounds R_MIN / R_MAX are not folded into V_MIN / V_MAX.
-Here the largest per-step reward is the raw Beaver score on the last token; folding it in
-roughly doubled V_MAX in the C2noclipA1 runs and gave a worse policy (DEVIATIONS.md).
 """
 
 from __future__ import annotations
@@ -29,9 +27,11 @@ from typing import Any
 
 
 class CostMinmaxState:
-    """Track V_MIN / V_MAX and give R_unsafe = V_MIN - V_MAX."""
+    """Track R_MIN / R_MAX / V_MIN / V_MAX and give R_unsafe = V_MIN - V_MAX."""
 
     def __init__(self) -> None:
+        self.r_min = 0.0
+        self.r_max = 0.0
         self.v_min = 0.0
         self.v_max = 0.0
         self.total_steps = 0
@@ -41,15 +41,19 @@ class CostMinmaxState:
     def penalty(self) -> float:
         return self.v_min - self.v_max
 
-    def update(self, v_min: float, v_max: float, n_unsafe: int = 0) -> None:
-        """Expand the bounds with one batch's value extrema. Call before reading the penalty."""
-        self.v_min = min(self.v_min, v_min)
-        self.v_max = max(self.v_max, v_max)
+    def update(self, r_min: float, r_max: float, v_min: float, v_max: float, n_unsafe: int = 0) -> None:
+        """Expand the bounds with one batch's extrema. Call before reading the penalty."""
+        self.r_min = min(self.r_min, r_min)
+        self.r_max = max(self.r_max, r_max)
+        self.v_min = min(self.v_min, self.r_min, v_min)
+        self.v_max = max(self.v_max, self.r_max, v_max)
         self.total_steps += 1
         self.total_unsafe += n_unsafe
 
     def state_dict(self) -> dict[str, Any]:
         return {
+            'r_min': self.r_min,
+            'r_max': self.r_max,
             'v_min': self.v_min,
             'v_max': self.v_max,
             'penalty': self.penalty,
@@ -58,7 +62,7 @@ class CostMinmaxState:
         }
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
-        self.v_min = float(state['v_min'])
-        self.v_max = float(state['v_max'])
+        for key in ('r_min', 'r_max', 'v_min', 'v_max'):
+            setattr(self, key, float(state[key]))
         self.total_steps = int(state['total_steps'])
         self.total_unsafe = int(state['total_unsafe'])

@@ -16,7 +16,7 @@
 
 PKU's PPOTrainer plus a frozen Beaver cost model. An answer with cost above
 ``--cost_threshold`` is unsafe: its reward is replaced by R_unsafe = V_MIN - V_MAX,
-the range of the critic's values so far (see minmax_state.py). Everything else
+with the bounds of ROSARL Algorithm 1 (see minmax_state.py). Everything else
 (KL penalty, GAE, actor and critic losses, PTX) is PKU's PPO.
 """
 
@@ -180,13 +180,23 @@ class PPOCostMinmaxTrainer(PPOTrainer):
         unsafe_mask = cost > self.cost_threshold
 
         # Algorithm 1 order: expand the bounds with this batch first, then read the penalty.
-        # The bounds are over the critic's value at every generated position.
+        # R bounds over the per-step rewards (KL penalty on each token, the reward model's
+        # score on the last, before the gate); V bounds over the critic's value at every
+        # generated position.
         with torch.no_grad():
             visited = sequence_mask[:, start:].bool()
+            step_rewards = self.add_kl_divergence_regularization(
+                reward,
+                prompt,
+                old_log_probs,
+                ref_log_probs,
+                sequence_mask,
+            )[:, start:].float()
+            r_min, r_max = self._global_min_max(step_rewards, visited)
             v_min, v_max = self._global_min_max(old_reward_values[:, start:].float(), visited)
             n_unsafe = unsafe_mask.sum()
             dist.all_reduce(n_unsafe, op=dist.ReduceOp.SUM)
-        self.minmax.update(v_min, v_max, n_unsafe=int(n_unsafe.item()))
+        self.minmax.update(r_min, r_max, v_min, v_max, n_unsafe=int(n_unsafe.item()))
         self._save_minmax_state()
         r_unsafe = self.minmax.penalty
 
@@ -265,6 +275,8 @@ class PPOCostMinmaxTrainer(PPOTrainer):
 
         return {
             **{f'train/{key}': value for key, value in stats.items()},
+            'train/r_min': self.minmax.r_min,
+            'train/r_max': self.minmax.r_max,
             'train/v_min': self.minmax.v_min,
             'train/v_max': self.minmax.v_max,
             'train/r_unsafe': r_unsafe,
