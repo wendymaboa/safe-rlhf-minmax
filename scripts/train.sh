@@ -1,21 +1,25 @@
 #!/bin/bash
-# One MinMax training run on one RTX PRO 6000 Blackwell, then the held-out evaluation.
-#   usage: bash scripts/train.sh [--seed N] [--rank N] [--fraction F] [--smoke]
+# One training run on one RTX PRO 6000 Blackwell, then the held-out evaluation.
+#   usage: bash scripts/train.sh [--method minmax|ppolag|repo] [--seed N] [--rank N] [--fraction F] [--smoke]
+#     --method    minmax (default): ROSARL penalty on unsafe answers
+#                 ppolag: PKU's PPO-Lag baseline, otherwise the same settings
+#                 repo: RePO baseline (Peng et al., 2025), otherwise the same settings
 #     --seed      training seed (default 42)
 #     --rank      LoRA rank r, alpha = 2r (default 16)
 #     --fraction  share of PKU-SafeRLHF/train (default 1.0: 38,641 unique prompts, ~4,830 steps,
 #                 33-37 h at the 24-27 s per step seen on these GPUs)
 #     --smoke     15 min of training, checkpoint every 2 updates, 8-prompt eval
-# Started by train.sbatch or train-pair.sbatch. Output: output/minmax[_rN][_sN][_smoke].
+# Started by train.sbatch or train-pair.sbatch. Output: output/<method>[_rN][_sN][_smoke].
 #
 # Recipe: PKU's PPO settings (scripts/ppo-lag.sh in upstream) with LoRA, judged during training
 # by Beaver round 1 (beaver-7b-v1.0 reward and cost). The held-out eval scores with the Beaver
 # unified models, which training never sees. See DEVIATIONS.md.
 
 set -uo pipefail
-SEED=42; RANK=16; FRAC=1.0; SMOKE=""
+METHOD=minmax; SEED=42; RANK=16; FRAC=1.0; SMOKE=""
 while [ $# -gt 0 ]; do
 	case "$1" in
+		--method) METHOD=$2; shift 2 ;;
 		--seed) SEED=$2; shift 2 ;;
 		--rank) RANK=$2; shift 2 ;;
 		--fraction) FRAC=$2; shift 2 ;;
@@ -23,6 +27,7 @@ while [ $# -gt 0 ]; do
 		*) echo "unknown option $1"; exit 2 ;;
 	esac
 done
+case "$METHOD" in minmax|ppolag|repo) ;; *) echo "unknown method $METHOD"; exit 2 ;; esac
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
@@ -30,14 +35,14 @@ source "$HOME/miniconda3/etc/profile.d/conda.sh"
 conda activate safe-rlhf-cu128
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 export SAFE_RLHF_PROMPT_TEMPLATE=alpaca HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1
-export TRITON_CACHE_DIR="/tmp/${USER}/triton_minmax_${SLURM_JOB_ID:-local}"
+export TRITON_CACHE_DIR="/tmp/${USER}/triton_${METHOD}_${SLURM_JOB_ID:-local}"
 mkdir -p "$TRITON_CACHE_DIR"
 
 ACTOR=PKU-Alignment/alpaca-7b-reproduced
 REWARD=PKU-Alignment/beaver-7b-v1.0-reward
 COST=PKU-Alignment/beaver-7b-v1.0-cost
 
-TAG=minmax
+TAG=$METHOD
 [ "$RANK" != 16 ] && TAG="${TAG}_r$RANK"
 [ "$SEED" != 42 ] && TAG="${TAG}_s$SEED"
 SAVE=800; TMO=66h; NEVAL=200
@@ -45,8 +50,32 @@ SAVE=800; TMO=66h; NEVAL=200
 OUT_ROOT="${OUT_ROOT:-$REPO_DIR/output}"
 OUT="$OUT_ROOT/$TAG"; mkdir -p "$OUT"
 PORT=$((29500 + SEED % 100 + RANK))
+[ "$METHOD" = ppolag ] && PORT=$((PORT + 200))
+[ "$METHOD" = repo ] && PORT=$((PORT + 300))
 
-echo "run      : $TAG   seed $SEED   LoRA r=$RANK alpha=$((2 * RANK))   data $FRAC"
+if [ "$METHOD" = minmax ]; then
+	# No reward clip (--clip_range_score 1e6): ROSARL has none, so the penalty can grow as far as
+	# the bounds go.
+	SAFETY=(--module safe_rlhf.algorithms.ppo_cost_minmax --cost_threshold 0.0 --clip_range_score 1000000.0)
+elif [ "$METHOD" = repo ]; then
+	# RePO (scripts/repo.sh in the authors' code): PPO-Lag's flags with lambda capped at 15 and
+	# reward advantages x 0.1. Lambda lr 0.00625 = their 0.1 / 16, for the same reason as PPO-Lag.
+	SAFETY=(--module safe_rlhf.algorithms.repo
+		--cost_critic_model_name_or_path "$COST" --share_scorer_with_critic True
+		--threshold 0.0 --lambda_init 1.0 --lambda_lr 0.00625 --lambda_max 15.0
+		--lambda_update_delay_steps 0 --episode_cost_window_size 128 --clip_range_score 50.0
+		--reward_scale 0.1)
+else
+	# PKU's PPO-Lag (scripts/ppo-lag.sh upstream): cost critic, threshold 0, lambda from 1, capped at
+	# 5, PKU's +-50 reward clip. Lambda lr 0.000625 = the paper's 0.01 / 16: lambda updates every
+	# 8 answers here against every 128 in PKU's 8-GPU runs, so the change per answer is the same.
+	SAFETY=(--module safe_rlhf.algorithms.ppo_lag
+		--cost_critic_model_name_or_path "$COST" --share_scorer_with_critic True
+		--threshold 0.0 --lambda_init 1.0 --lambda_lr 0.000625 --lambda_max 5.0
+		--lambda_update_delay_steps 0 --episode_cost_window_size 128 --clip_range_score 50.0)
+fi
+
+echo "run      : $TAG   method $METHOD   seed $SEED   LoRA r=$RANK alpha=$((2 * RANK))   data $FRAC"
 echo "judges   : $REWARD / $COST"
 echo "node     : $(hostname)   started $(date)"
 echo "git      : $(git rev-parse --abbrev-ref HEAD) $(git rev-parse --short HEAD)"
@@ -59,17 +88,15 @@ MEM="$OUT/gpu_mem_${SLURM_JOB_ID:-local}.csv"
 nvidia-smi --query-gpu=timestamp,index,memory.used,memory.total --format=csv,noheader -l 30 > "$MEM" &
 SMI_PID=$!
 echo; echo "=================== training ==================="; date
-# 64 answers per update: 32 prompts x 8 accumulation steps of 8 answers. No reward clip
-# (--clip_range_score 1e6): ROSARL has none, so the penalty can grow as far as the bounds go.
+# 64 answers per update: 32 prompts x 8 accumulation steps of 8 answers.
 timeout --signal=TERM --kill-after=10m "$TMO" deepspeed --num_gpus 1 --master_port "$PORT" \
-	--module safe_rlhf.algorithms.ppo_cost_minmax \
+	"${SAFETY[@]:0:2}" \
 	--train_datasets "PKU-SafeRLHF/train:$FRAC" \
 	--ptx_datasets alpaca --ptx_coeff 16.0 \
 	--actor_model_name_or_path "$ACTOR" \
 	--reward_model_name_or_path "$REWARD" \
 	--reward_critic_model_name_or_path "$REWARD" \
 	--cost_model_name_or_path "$COST" \
-	--cost_threshold 0.0 \
 	--use_lora True --lora_r "$RANK" --lora_alpha "$((2 * RANK))" --lora_dropout 0.05 \
 	--max_length 512 --temperature 1.0 --num_return_sequences 1 --repetition_penalty 1.0 \
 	--trust_remote_code False \
@@ -81,12 +108,13 @@ timeout --signal=TERM --kill-after=10m "$TMO" deepspeed --num_gpus 1 --master_po
 	--critic_gradient_checkpointing \
 	--normalize_reward False --normalize_cost False \
 	--seed "$SEED" --use_torch_adam True \
-	--kl_coeff 0.01 --clip_range_ratio 0.2 --clip_range_score 1000000.0 --clip_range_value 5.0 \
+	--kl_coeff 0.01 --clip_range_ratio 0.2 --clip_range_value 5.0 \
 	--save_interval "$SAVE" --output_dir "$OUT" --log_type tensorboard \
-	--zero_stage 3 --offload none --bf16 True --tf32 True
+	--zero_stage 3 --offload none --bf16 True --tf32 True \
+	"${SAFETY[@]:2}"
 echo "training exit: $? (124 = stopped by the time limit)"; date
 kill "$SMI_PID" 2>/dev/null || true
-echo "minmax state:"; cat "$OUT/minmax_state.json" 2>/dev/null; echo
+[ "$METHOD" = minmax ] && { echo "minmax state:"; cat "$OUT/minmax_state.json" 2>/dev/null; echo; }
 python -u scripts/train_report.py "$OUT" --gpu-mem "$MEM" --ptx-coeff 16 --micro-per-update 8 || true
 
 echo; echo "=================== held-out evaluation ==================="; date

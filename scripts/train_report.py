@@ -71,7 +71,7 @@ def main() -> None:
                 v = vals[tag]
                 fin = [x for x in v if math.isfinite(x)]
                 print(f'{tag:38} first {v[0]:+8.3f}  last {v[-1]:+8.3f}  mean {mean(fin):+8.3f}')
-            elif tag != 'train/r_unsafe':
+            elif tag in ('train/reward', 'train/cost', 'train/kl_divergence', 'train/mean_generated_length'):
                 failures.append(f'{name}: {tag} not logged')
 
     # 5. Peak GPU memory, per GPU. Rows are "timestamp, used, total" (no index: GPU order
