@@ -45,7 +45,7 @@ if not __release__:
         else:
             __version__ = prefix
         del prefix, sep, suffix
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.CalledProcessError, ValueError):  # ValueError: tags not like v1.2.3
         pass
 
     del os, subprocess
