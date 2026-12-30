@@ -60,6 +60,12 @@ Same as ROSARL: all four bounds start at 0 and are updated from each batch befor
 read; R_MIN / R_MAX are over the per-step rewards, V_MIN / V_MAX over R_MIN / R_MAX and V(s_t) of
 every visited state, and an unsafe step gets V_MIN - V_MAX.
 
+A variant, `--method minmax_c2`, keeps the bounds rule of the earlier C2noclip runs, so it differs
+from Algorithm 1 in three ways: the first batch sets the bounds (no start at 0), V_MIN / V_MAX
+come from the critic's values only (R_MIN / R_MAX not folded in), and the penalty is
+min(R_MIN, V_MIN - V_MAX) as in the 2023 preprint. It is there because the exact rule gave shorter,
+less helpful answers in the earlier runs (C2noclipA1).
+
 | Part | ROSARL | Ours | Why |
 |---|---|---|---|
 | Unsafe signal | environment flag | Beaver cost > 0 on the whole answer | an answer has no built-in unsafe state |

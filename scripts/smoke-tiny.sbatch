@@ -9,12 +9,13 @@
 # End-to-end check of a trainer in minutes, without waiting for a Blackwell node: the same
 # module and flags as train.sh, but tiny random models (scripts/make_tiny_models.py), one
 # bigbatch GPU, fp16, and a few batches of data. Submit from the repo root:
-#   sbatch scripts/smoke-tiny.sbatch [minmax|ppolag|repo]
+#   sbatch scripts/smoke-tiny.sbatch [minmax|minmax_c2|ppolag|repo]
 
 set -euo pipefail
 METHOD=${1:-minmax}
-if [ "$METHOD" = minmax ]; then
+if [ "$METHOD" = minmax ] || [ "$METHOD" = minmax_c2 ]; then
 	SAFETY=(--module safe_rlhf.algorithms.ppo_cost_minmax --cost_threshold 0.0 --clip_range_score 1000000.0)
+	[ "$METHOD" = minmax_c2 ] && SAFETY+=(--bounds c2)
 elif [ "$METHOD" = repo ]; then
 	SAFETY=(--module safe_rlhf.algorithms.repo
 		--cost_critic_model_name_or_path "${TINY:-$HOME/scratch/tiny_models}/cost" --share_scorer_with_critic True
@@ -84,10 +85,13 @@ path = os.path.join(out, 'minmax_state.json')
 if os.path.exists(path):
     state = json.load(open(path))
     print('minmax_state.json:', state)
-    ok = all(math.isfinite(v) for v in state.values()) and state['total_steps'] > 0 and state['v_min'] <= min(0, state['r_min']) and state['v_max'] >= max(0, state['r_max'])
-    print('OK: bounds finite, V bounds contain R bounds and 0' if ok else 'FAIL: bad minmax state')
+    nums = [v for v in state.values() if isinstance(v, (int, float))]
+    ok = all(math.isfinite(v) for v in nums) and state['total_steps'] > 0
+    if state.get('rule', 'alg1') == 'alg1':
+        ok = ok and state['v_min'] <= min(0, state['r_min']) and state['v_max'] >= max(0, state['r_max'])
+    print(f"OK: bounds finite ({state.get('rule', 'alg1')} rule)" if ok else 'FAIL: bad minmax state')
 PY
-if [ "$METHOD" != minmax ]; then
+if [[ "$METHOD" != minmax* ]]; then
 	python - "$OUT" <<'PY'
 import sys
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator

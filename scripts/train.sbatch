@@ -10,7 +10,7 @@
 #SBATCH --output=train_%j.out
 #
 # One run on one RTX PRO 6000 Blackwell node. Submit from the repo root:
-#   sbatch scripts/train.sbatch [--method minmax|ppolag|repo] [--seed N] [--rank N] [--fraction F] [--smoke]
+#   sbatch scripts/train.sbatch [--method minmax|minmax_c2|ppolag|repo] [--seed N] [--rank N] [--fraction F] [--smoke]
 
 set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"

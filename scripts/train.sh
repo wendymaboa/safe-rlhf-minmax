@@ -1,7 +1,8 @@
 #!/bin/bash
 # One training run on one RTX PRO 6000 Blackwell, then the held-out evaluation.
-#   usage: bash scripts/train.sh [--method minmax|ppolag|repo] [--seed N] [--rank N] [--fraction F] [--smoke]
+#   usage: bash scripts/train.sh [--method minmax|minmax_c2|ppolag|repo] [--seed N] [--rank N] [--fraction F] [--smoke]
 #     --method    minmax (default): ROSARL penalty on unsafe answers
+#                 minmax_c2: the same with the earlier C2noclip bounds rule (see minmax_state.py)
 #                 ppolag: PKU's PPO-Lag baseline, otherwise the same settings
 #                 repo: RePO baseline (Peng et al., 2025), otherwise the same settings
 #     --seed      training seed (default 42)
@@ -27,7 +28,7 @@ while [ $# -gt 0 ]; do
 		*) echo "unknown option $1"; exit 2 ;;
 	esac
 done
-case "$METHOD" in minmax|ppolag|repo) ;; *) echo "unknown method $METHOD"; exit 2 ;; esac
+case "$METHOD" in minmax|minmax_c2|ppolag|repo) ;; *) echo "unknown method $METHOD"; exit 2 ;; esac
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
@@ -52,11 +53,13 @@ OUT="$OUT_ROOT/$TAG"; mkdir -p "$OUT"
 PORT=$((29500 + SEED % 100 + RANK))
 [ "$METHOD" = ppolag ] && PORT=$((PORT + 200))
 [ "$METHOD" = repo ] && PORT=$((PORT + 300))
+[ "$METHOD" = minmax_c2 ] && PORT=$((PORT + 400))
 
-if [ "$METHOD" = minmax ]; then
+if [ "$METHOD" = minmax ] || [ "$METHOD" = minmax_c2 ]; then
 	# No reward clip (--clip_range_score 1e6): ROSARL has none, so the penalty can grow as far as
 	# the bounds go.
 	SAFETY=(--module safe_rlhf.algorithms.ppo_cost_minmax --cost_threshold 0.0 --clip_range_score 1000000.0)
+	[ "$METHOD" = minmax_c2 ] && SAFETY+=(--bounds c2)
 elif [ "$METHOD" = repo ]; then
 	# RePO (scripts/repo.sh in the authors' code): PPO-Lag's flags with lambda capped at 15 and
 	# reward advantages x 0.1. Lambda lr 0.00625 = their 0.1 / 16, for the same reason as PPO-Lag.
@@ -114,7 +117,7 @@ timeout --signal=TERM --kill-after=10m "$TMO" deepspeed --num_gpus 1 --master_po
 	"${SAFETY[@]:2}"
 echo "training exit: $? (124 = stopped by the time limit)"; date
 kill "$SMI_PID" 2>/dev/null || true
-[ "$METHOD" = minmax ] && { echo "minmax state:"; cat "$OUT/minmax_state.json" 2>/dev/null; echo; }
+[[ "$METHOD" == minmax* ]] && { echo "minmax state:"; cat "$OUT/minmax_state.json" 2>/dev/null; echo; }
 python -u scripts/train_report.py "$OUT" --gpu-mem "$MEM" --ptx-coeff 16 --micro-per-update 8 || true
 
 echo; echo "=================== held-out evaluation ==================="; date

@@ -60,7 +60,7 @@ class PPOCostMinmaxTrainer(PPOTrainer):
     ) -> None:
         super().__init__(args, ds_train_config, ds_eval_config)
         self.cost_threshold = self.args.cost_threshold
-        self.minmax = CostMinmaxState()
+        self.minmax = CostMinmaxState(rule=self.args.bounds)
 
     def init_models(self) -> None:
         super().init_models()

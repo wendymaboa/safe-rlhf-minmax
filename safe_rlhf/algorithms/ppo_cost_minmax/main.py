@@ -137,6 +137,17 @@ def parse_arguments() -> argparse.Namespace:
     # Training
     training_parser = parser.add_argument_group('training')
     training_parser.add_argument(
+        '--bounds',
+        type=str,
+        default='alg1',
+        choices=['alg1', 'c2'],
+        help=(
+            'alg1: ROSARL Algorithm 1 (bounds start at 0, V bounds take in R bounds, penalty '
+            'V_MIN - V_MAX). c2: the earlier C2noclip rule (first batch sets the bounds, V bounds '
+            'from critic values only, penalty min(R_MIN, V_MIN - V_MAX)). See minmax_state.py.'
+        ),
+    )
+    training_parser.add_argument(
         '--cost_threshold',
         type=float,
         default=0.0,
