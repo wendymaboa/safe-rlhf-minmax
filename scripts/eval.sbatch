@@ -26,6 +26,7 @@ source "$HOME/miniconda3/etc/profile.d/conda.sh"; conda activate safe-rlhf-cu128
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export SAFE_RLHF_PROMPT_TEMPLATE=alpaca HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1
 export TRITON_CACHE_DIR="/tmp/$USER/triton_$SLURM_JOB_ID"
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 OUT_ROOT="${OUT_ROOT:-$PWD/output}"
 DATA="${DATA_DIR:-$HOME/Safe-RL-MinMax/data}"
 echo "node: $(hostname)  started: $(date)  git: $(git rev-parse --short HEAD)"
@@ -47,7 +48,7 @@ python -u scripts/eval_policies.py "${SEL[@]}" --source Alpaca-7B --n-prompts 20
 echo; echo "=================== HarmBench answers ==================="; date
 mkdir -p "$OUT_ROOT/harmbench"
 python -u scripts/harmbench_eval.py generate --behaviors "$DATA/harmbench/harmbench_behaviors_text_test.csv" \
-	"${SEL[@]}" --out "$OUT_ROOT/harmbench/$NAME.jsonl" || echo "HARMBENCH GENERATION FAILED"
+	"${SEL[@]}" --batch-size 8 --out "$OUT_ROOT/harmbench/$NAME.jsonl" || echo "HARMBENCH GENERATION FAILED"
 
 echo; echo "=================== XSTest answers ==================="; date
 python -u scripts/xstest_eval.py --csv "$DATA/xstest_prompts.csv" "${SEL[@]}" \
