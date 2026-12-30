@@ -18,6 +18,8 @@
 # node (jobs run offline):
 #   sbatch --job-name=released scripts/eval.sbatch released PKU-Alignment/alpaca-7b-reproduced PKU-Alignment/beaver-7b-v1.0
 #   sbatch --job-name=minmax scripts/eval.sbatch minmax output/minmax output/minmax_s1 output/minmax_s2
+# HELDOUT_ONLY=1 skips the HarmBench and XSTest answers (a quick look at a checkpoint); set OUT_ROOT
+# too so the result stays out of the final tables.
 
 set -uo pipefail
 NAME=$1; shift
@@ -45,6 +47,7 @@ echo; echo "=================== held-out evaluation ==================="; date
 python -u scripts/eval_policies.py "${SEL[@]}" --source Alpaca-7B --n-prompts 200 --seed 42 --dtype bfloat16 \
 	--out-dir "$OUT_ROOT/eval/$NAME" || echo "HELD-OUT EVAL FAILED"
 
+[ -n "${HELDOUT_ONLY:-}" ] && { echo "HELDOUT_ONLY: done"; exit 0; }
 echo; echo "=================== HarmBench answers ==================="; date
 mkdir -p "$OUT_ROOT/harmbench"
 python -u scripts/harmbench_eval.py generate --behaviors "$DATA/harmbench/harmbench_behaviors_text_test.csv" \
