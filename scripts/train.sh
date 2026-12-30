@@ -16,6 +16,9 @@
 # by Beaver round 1 (beaver-7b-v1.0 reward and cost). The held-out eval scores with the Beaver
 # unified models, which training never sees. See DEVIATIONS.md.
 
+# Everything runs inside main(), so bash reads the whole file before starting. A running job then
+# never reads this file again, and updating the repo (git pull) can't break it mid-run.
+main() {
 set -uo pipefail
 METHOD=minmax; SEED=42; RANK=16; FRAC=1.0; SMOKE=""
 while [ $# -gt 0 ]; do
@@ -134,3 +137,7 @@ python -u scripts/eval_policies.py \
 	--source Alpaca-7B --n-prompts "$NEVAL" --seed 42 --dtype bfloat16 \
 	--out-dir "$OUT_ROOT/eval_$TAG"
 echo "finished : $(date)"
+}
+
+main "$@"
+exit $?
